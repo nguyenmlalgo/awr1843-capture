@@ -199,6 +199,10 @@ class Session:
                 fn()
             except Exception as e:
                 self.log(f'LOI khi dung: {e}')
+        st = getattr(self.dca, 'async_status', None)
+        if st:
+            self.log('DCA1000 bao trang thai khong dong bo 0x0A: ' + ', '.join(f'{x:#06x}' for x in st))
+            st.clear()
         return self.camera.stop_recording() if self.camera is not None else 0
 
     def stop(self, auto: bool = False) -> dict:

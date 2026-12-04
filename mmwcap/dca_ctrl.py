@@ -42,15 +42,24 @@ class Dca1000:
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         bind_or_explain(self.sock, host_ip, cmd_port)
         self.sock.settimeout(timeout)
+        self.async_status: list[int] = []        # ban tin 0x0A da gap (trang thai u16)
 
     def send(self, cmd: str, data: bytes = b'') -> int:
-        """Gui lenh, tra ve trang thai (u16). Lenh READ_FPGA_VERSION tra ve so phien ban o truong nay."""
+        """Gui lenh, tra ve trang thai (u16). Lenh READ_FPGA_VERSION tra ve so phien ban o truong nay.
+
+        DCA1000 tu gui ban tin trang thai 0x0A (khong dong bo) tren cung cong, vd khoang 2 s sau khi LVDS
+        het du lieu (radar tu dung theo numFrames, thu 2026-12-04 trial_13) -> ghi vao `async_status`, doc tiep.
+        """
         self.sock.sendto(build(cmd, data), self.addr)
-        pkt, _ = self.sock.recvfrom(64)
-        code, status = parse_reply(pkt)
-        if code != CMD[cmd]:
-            raise RuntimeError(f'DCA1000 tra loi lenh {code:#x}, cho {CMD[cmd]:#x}')
-        return status
+        while True:
+            pkt, _ = self.sock.recvfrom(64)
+            code, status = parse_reply(pkt)
+            if code == CMD['SYSTEM_ERROR'] and cmd != 'SYSTEM_ERROR':
+                self.async_status.append(status)
+                continue
+            if code != CMD[cmd]:
+                raise RuntimeError(f'DCA1000 tra loi lenh {code:#x}, cho {CMD[cmd]:#x}')
+            return status
 
     def _ok(self, cmd, data=b''):
         st = self.send(cmd, data)

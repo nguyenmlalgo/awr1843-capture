@@ -92,6 +92,7 @@ Mở **http://127.0.0.1:8000**:
 2. Điền **Session**, **Trial**, kịch bản, ghi chú và **Số khung**:
    - 0: thu đến khi bấm Stop;
    - N > 0: firmware tự dừng sau đúng N khung và giao diện tự lưu.
+     Khung cuối cùng đến muộn khoảng 2 s (DCA1000 chỉ đẩy phần đuôi ra sau khi hết thời gian chờ LVDS), nên lần thu kết thúc sau khoảng N·T + 2 s; thời điểm đến của khung cuối không dùng làm mốc thời gian.
 3. **Start** / **Stop**. Sau khi dừng, giao diện báo số khung, gói mất, thời lượng camera và các cờ cảnh báo.
 
 Tuỳ chọn hay dùng của `serve`:
@@ -178,6 +179,7 @@ Cờ trong `meta.json`:
 | không thấy radar / `ttyACM0` biến mất | sau khi rút nguồn, cổng có thể thành `ttyACM1`: dùng `--uart auto` (mặc định) rồi bấm **Nạp** lại |
 | `Permission denied` trên `/dev/ttyACM*` | chưa ở nhóm `uucp`, hoặc chưa đăng xuất sau khi thêm |
 | lệnh CLI báo `not recognized` khi gửi bằng terminal khác | CLI của demo mất ký tự nếu gửi liền cả dòng; `mmwcap` gửi từng ký tự cách 1 ms và chờ dấu nhắc |
+| log `DCA1000 tra loi lenh 0xa` (bản cũ) | DCA1000 gửi bản tin trạng thái không đồng bộ 0x0A khi hết dữ liệu LVDS; nay được bỏ qua và chỉ ghi vào log |
 | treo sau khi Start lần hai | `sensorStart 0` (chạy lại không nạp lại cấu hình) làm firmware treo. `mmwcap` luôn nạp lại đủ cấu hình trước mỗi lần thu. Nếu đã treo: rút nguồn radar, cắm lại |
 | cảnh báo bộ đệm nhận < 8 MB, mất gói | `net.core.rmem_max` chưa đặt (mục 2, bước 3) |
 

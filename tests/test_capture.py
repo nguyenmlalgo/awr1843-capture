@@ -62,6 +62,28 @@ def test_reassembler_fills_lost_and_late_packets():
     assert ra.frame_lost_bytes().sum() == ra.lost_bytes
 
 
+def test_dca_skips_async_status():
+    # DCA1000 gui 0x0A (khong dong bo) truoc phan hoi RECORD_STOP -> bo qua, ghi lai, van nhan dung phan hoi
+    srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    srv.bind(('127.0.0.2', 0))
+    port = srv.getsockname()[1]
+
+    def fpga():
+        pkt, addr = srv.recvfrom(64)
+        srv.sendto(bytes.fromhex('5aa50a00c140aaee'), addr)              # 0x0A, trang thai 0x40c1
+        srv.sendto(bytes.fromhex('5aa5') + pkt[2:4] + bytes.fromhex('0000aaee'), addr)
+    th = threading.Thread(target=fpga, daemon=True)
+    th.start()
+    d = dca_ctrl.Dca1000(fpga_ip='127.0.0.2', host_ip='127.0.0.1', cmd_port=port, timeout=2.0)
+    try:
+        d.stop()
+        assert d.async_status == [0x40c1]
+    finally:
+        d.close()
+        srv.close()
+    th.join(1)
+
+
 def test_dca_command_frames():
     assert dca_ctrl.build('SYSTEM_CONNECT') == bytes.fromhex('5aa509000000aaee')
     assert dca_ctrl.build('RECORD_START') == bytes.fromhex('5aa505000000aaee')
