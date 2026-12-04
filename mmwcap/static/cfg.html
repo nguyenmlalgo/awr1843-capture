@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cấu hình radar</title>
+<style>
+  :root { --bg:#f4f6f9; --card:#fff; --ink:#1f2937; --mute:#6b7280; --line:#e5e7eb;
+          --go:#15803d; --stop:#b91c1c; --warn:#b45309; --accent:#1d4ed8; }
+  * { box-sizing: border-box; }
+  html, body { height:100%; }
+  body { margin:0; font:14px/1.35 system-ui, sans-serif; background:var(--bg); color:var(--ink);
+         display:flex; flex-direction:column; overflow:hidden; }
+  header { padding:7px 14px; background:#0f2a4a; color:#fff; display:flex; gap:12px; align-items:center; flex:none; }
+  header h1 { font-size:16px; margin:0; font-weight:600; }
+  header a { color:#bfdbfe; margin-left:auto; }
+  main { flex:1; min-height:0; display:grid; grid-template-columns: minmax(0,1.05fr) minmax(0,1fr); gap:10px; padding:10px; }
+  .col { display:flex; flex-direction:column; gap:10px; min-height:0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:9px 11px; }
+  .card h2 { font-size:12px; margin:0 0 6px; color:var(--mute); text-transform:uppercase; letter-spacing:.04em; }
+  label { display:block; font-size:12px; color:var(--mute); margin:3px 0 1px; }
+  input, select { width:100%; padding:4px 7px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  .grid { display:grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap:2px 8px; }
+  button { font:inherit; padding:6px 10px; border-radius:6px; border:0; cursor:pointer; }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  .row { display:flex; gap:7px; align-items:end; }
+  .row > * { flex:1; min-width:0; }
+  .btn2 { background:#e5e7eb; }
+  #btnSave { background:var(--accent); color:#fff; }
+  #btnSaveLoad { background:var(--go); color:#fff; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric: tabular-nums; }
+  td { padding:2px 4px; border-bottom:1px solid var(--line); }
+  td:last-child { text-align:right; font-weight:600; }
+  .two { display:grid; grid-template-columns: 1fr 1fr; gap:0 14px; }
+  #errs { color:var(--stop); font-size:12px; white-space:pre-wrap; }
+  #warns { color:var(--warn); font-size:12px; white-space:pre-wrap; }
+  #chk { flex:1; min-height:0; overflow:auto; }
+  #textCard { flex:1; min-height:0; display:flex; flex-direction:column; }
+  #text { flex:1; min-height:0; width:100%; resize:none; font:12px/1.4 ui-monospace, monospace; border:1px solid var(--line);
+          border-radius:6px; padding:6px; }
+  .hint { font-size:12px; color:var(--mute); }
+  #msg { font-size:12px; min-height:16px; margin-top:4px; }
+  .bad { color:var(--stop); }
+</style>
+</head>
+<body>
+<header><h1>Tạo / sửa cấu hình radar (firmware demo SDK)</h1><a href="/">← Về trang thu</a></header>
+<main>
+  <section class="col">
+    <div class="card">
+      <h2>Bắt đầu từ</h2>
+      <div class="row">
+        <div><select id="base"></select></div>
+        <div style="flex:none"><button class="btn2" id="btnBase">Lấy tham số</button></div>
+      </div>
+      <div class="hint">Chỉ 5 lệnh chirp sinh từ form; mọi lệnh khác giữ nguyên như file gốc. Sửa tay toàn bộ file ở khung bên phải.</div>
+    </div>
+    <div class="card">
+      <h2>Tham số chirp</h2>
+      <div class="grid" id="form"></div>
+    </div>
+    <div class="card" id="chk">
+      <h2>Giá trị tính ra và kiểm tra</h2>
+      <div class="two"><table id="der1"></table><table id="der2"></table></div>
+      <div id="errs"></div><div id="warns"></div>
+    </div>
+    <div class="card">
+      <div class="row">
+        <div><label for="name">Tên file mới</label><input id="name" placeholder="vd thu_64loop.cfg"></div>
+        <div style="flex:none"><button id="btnSave">Lưu</button></div>
+        <div style="flex:none"><button id="btnSaveLoad">Lưu và nạp</button></div>
+      </div>
+      <div id="msg"></div>
+    </div>
+  </section>
+  <section class="col">
+    <div class="card" id="textCard">
+      <h2>Toàn bộ file .cfg <span class="hint" id="textNote"></span></h2>
+      <textarea id="text" spellcheck="false"></textarea>
+    </div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const F = [  // [khoa, nhan, buoc]
+  ['start_freq_ghz','Tần số đầu (GHz)',0.001], ['slope_mhz_us','Slope (MHz/µs)',0.001], ['idle_us','Idle (µs)',0.01],
+  ['ramp_end_us','Ramp end (µs)',0.01], ['adc_start_us','ADC start (µs)',0.01], ['tx_start_us','TX start (µs)',0.01],
+  ['n_adc','Số mẫu ADC',1], ['fs_ksps','Fs (ksps)',1], ['rx_gain_db','RX gain (dB)',1],
+  ['tx_order','Thứ tự TX (vd 0 2 1)',null], ['n_loops','Số loop / khung',1], ['frame_period_ms','Chu kỳ khung (ms)',0.01],
+  ['rx_mask','RX mask (15 = 4 RX)',1], ['n_frames','numFrames (0)',1]];
+$('form').innerHTML = F.map(([k,l,s]) => `<div><label for="f_${k}">${l}</label><input id="f_${k}" ${s===null?'':`type="number" step="${s}"`}></div>`).join('');
+let manual = false, timer = null;
+const DEF = 'awr1843_3tx_128x128_25fps.cfg';
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} :
+    {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  return r.json();
+}
+function say(t, bad) { $('msg').textContent = t; $('msg').className = bad ? 'bad' : ''; }
+function params() { const p = {}; for (const [k] of F) p[k] = $('f_' + k).value; return p; }
+function setParams(p) { for (const [k] of F) $('f_' + k).value = Array.isArray(p[k]) ? p[k].join(' ') : p[k]; }
+const fx = (v, d) => (v === undefined || v === null) ? '–' : (+v).toFixed(d);
+function show(r) {
+  const d = r.derived || {};
+  $('der1').innerHTML = [['Phân giải cự ly', fx(d.range_res_m*100,2)+' cm'], ['Tầm tối đa', fx(d.range_max_m,2)+' m'],
+    ['Phân giải vận tốc', fx(d.vel_res_m_s,3)+' m/s'], ['Vận tốc tối đa', '±'+fx(d.vel_max_m_s,2)+' m/s'],
+    ['Băng thông lấy mẫu', fx(d.bandwidth_mhz,0)+' MHz']].map(([a,b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('');
+  $('der2').innerHTML = [['Khung/s', fx(d.fps,2)], ['Byte / khung', d.frame_bytes ?? '–'], ['Tốc độ dữ liệu', fx(d.mb_per_s,1)+' MB/s'],
+    ['Chirp chiếm khung', fx(d.active_ms,2)+' ms ('+fx(d.duty_pct,0)+'%)'], ['Radar cube', fx(d.radar_cube_kb,0)+' KB / 1024'],
+    ['TX · RX', d.n_tx ? `${d.n_tx} · ${d.n_rx} (${(d.tx_order||[]).join(',')})` : '–'],
+    ['Trùng tham chiếu', d.same_as_ref === undefined ? '–' : (d.same_as_ref ? 'có' : 'KHÔNG')]].map(([a,b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('');
+  $('errs').textContent = (r.errors || []).map(e => '✗ ' + e).join('\n');
+  $('warns').textContent = (r.warnings || []).map(e => '! ' + e).join('\n');
+  $('btnSave').disabled = $('btnSaveLoad').disabled = (r.errors || []).length > 0;
+}
+async function fromForm() {
+  const r = await api('/api/cfg/preview', {params: params(), base: $('base').value});
+  if (r.ok) { $('text').value = r.result.text; manual = false; $('textNote').textContent = ''; show(r.result); }
+  else { $('errs').textContent = '✗ ' + r.error; $('btnSave').disabled = $('btnSaveLoad').disabled = true; }
+}
+async function fromText() {
+  const r = await api('/api/cfg/preview', {text: $('text').value});
+  if (r.ok) show(r.result); else $('errs').textContent = '✗ ' + r.error;
+}
+const later = fn => { clearTimeout(timer); timer = setTimeout(fn, 300); };
+for (const [k] of F) $('f_' + k).oninput = () => {
+  if (manual && !confirm('Sửa form sẽ ghi đè phần đã sửa tay ở khung bên phải. Tiếp tục?')) return;
+  later(fromForm);
+};
+$('text').oninput = () => { manual = true; $('textNote').textContent = '(đang dùng nội dung sửa tay)'; later(fromText); };
+
+async function loadBase() {
+  const r = await api('/api/cfg/params?name=' + encodeURIComponent($('base').value));
+  if (!r.ok) { say(r.error, true); return; }
+  setParams(r.params); $('text').value = r.text; manual = false; $('textNote').textContent = ''; show(r);
+}
+$('btnBase').onclick = loadBase;
+async function save(andLoad) {
+  let name = $('name').value.trim();
+  if (!name) { say('Nhập tên file mới', true); return; }
+  if (!name.endsWith('.cfg')) name += '.cfg';
+  const r = await api('/api/cfg/save', {name, text: $('text').value,
+                                        origin: 'tu ' + $('base').value + (manual ? ' (sua tay)' : '')});
+  if (!r.ok) { say(r.error, true); return; }
+  if (!andLoad) { say(`Đã lưu ${r.result.name}`); return; }
+  say(`Đã lưu ${r.result.name}, đang nạp…`);
+  const L = await api('/api/load', {cfg: r.result.name});
+  if (L.ok) location.href = '/?cfg=' + encodeURIComponent(r.result.name);
+  else say(`Đã lưu nhưng nạp lỗi: ${L.error}`, true);
+}
+$('btnSave').onclick = () => save(false);
+$('btnSaveLoad').onclick = () => save(true);
+
+(async () => {
+  const list = await api('/api/cfgs'), want = new URLSearchParams(location.search).get('base');
+  $('base').innerHTML = list.map(c => `<option>${c}</option>`).join('');
+  $('base').value = list.includes(want) ? want : (list.includes(DEF) ? DEF : list[0]);
+  await loadBase();
+})();
+</script>
+</body>
+</html>

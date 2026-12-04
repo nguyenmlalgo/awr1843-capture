@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+# du lieu thu va firmware TI khong dua len git
+*.bin
+*.mp4
+*.npz
+*.run
+raw/
+mmwave_data/

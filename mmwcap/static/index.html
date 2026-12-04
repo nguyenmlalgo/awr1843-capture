@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thu dữ liệu radar + camera</title>
+<style>
+  :root { --bg:#f4f6f9; --card:#fff; --ink:#1f2937; --mute:#6b7280; --line:#e5e7eb;
+          --go:#15803d; --stop:#b91c1c; --warn:#b45309; --accent:#1d4ed8; }
+  * { box-sizing: border-box; }
+  html, body { height:100%; }
+  body { margin:0; font:14px/1.35 system-ui, sans-serif; background:var(--bg); color:var(--ink);
+         display:flex; flex-direction:column; overflow:hidden; }
+  header { padding:7px 14px; background:#0f2a4a; color:#fff; display:flex; gap:12px; align-items:center; flex:none; }
+  header h1 { font-size:16px; margin:0; font-weight:600; }
+  .pill { padding:2px 10px; border-radius:12px; background:#334155; font-weight:600; font-size:13px; }
+  #state.recording, #state.stopping { background:var(--stop); animation: blink 1s infinite; }
+  #state.ready { background:var(--go); }
+  #diffBadge { background:var(--warn); display:none; }
+  @keyframes blink { 50% { opacity:.6; } }
+  main { flex:1; min-height:0; display:grid; grid-template-columns: minmax(0,1fr) 370px; gap:10px; padding:10px; }
+  .col { display:flex; flex-direction:column; gap:10px; min-height:0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:9px 11px; }
+  .card h2 { font-size:12px; margin:0 0 6px; color:var(--mute); text-transform:uppercase; letter-spacing:.04em; }
+  #vidCard { flex:1; min-height:0; padding:6px; }
+  #video { width:100%; height:100%; background:#000; border-radius:6px; display:block; object-fit:contain; }
+  #logCard { flex:none; height:21vh; display:flex; flex-direction:column; }
+  #log { flex:1; min-height:0; overflow:auto; font:12px/1.35 ui-monospace, monospace; background:#0b1220; color:#d1d5db;
+         padding:6px 8px; border-radius:6px; white-space:pre-wrap; }
+  #right { overflow:auto; }
+  label { display:block; font-size:12px; color:var(--mute); margin:4px 0 1px; }
+  input, select { width:100%; padding:5px 7px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  button { font:inherit; padding:6px 10px; border-radius:6px; border:0; cursor:pointer; }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  .row { display:flex; gap:7px; }
+  .row > * { flex:1; min-width:0; }
+  .btn2 { background:#e5e7eb; color:var(--ink); }
+  #btnLoad { background:var(--accent); color:#fff; }
+  #btnStart { background:var(--go); color:#fff; font-size:19px; padding:11px; }
+  #btnStop { background:var(--stop); color:#fff; font-size:19px; padding:11px; }
+  .hint { font-size:12px; color:var(--mute); }
+  .stats { display:grid; grid-template-columns: 1fr 1fr 1fr; gap:4px 10px; font-variant-numeric: tabular-nums; }
+  .stats div span { display:block; font-size:11px; color:var(--mute); }
+  .stats div b { font-size:16px; }
+  .bad { color:var(--stop); }
+  #warn { color:var(--warn); font-size:12px; white-space:pre-wrap; max-height:3.6em; overflow:auto; }
+  #msg { min-height:18px; font-size:12px; margin-top:4px; word-break:break-all; }
+  #prog { height:6px; background:var(--line); border-radius:3px; margin-top:6px; display:none; }
+  #prog i { display:block; height:100%; width:0; background:var(--go); border-radius:3px; }
+  #last { margin-top:6px; font-size:12px; color:var(--mute); }
+  @media (max-width: 900px) { body { overflow:auto; } main { grid-template-columns: 1fr; } #vidCard { height:50vh; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Thu dữ liệu radar AWR1843 + DCA1000 + camera</h1>
+  <span id="state" class="pill">…</span><span id="diffBadge" class="pill">KHÁC THAM CHIẾU</span>
+</header>
+<main>
+  <section class="col">
+    <div class="card" id="vidCard"><img id="video" src="/video" alt="Camera"></div>
+    <div class="card" id="logCard"><h2>Log</h2><div id="log"></div></div>
+  </section>
+  <section class="col" id="right">
+    <div class="card">
+      <h2>Cấu hình radar</h2>
+      <select id="cfg"></select>
+      <div class="row" style="margin-top:6px">
+        <button id="btnLoad">Nạp</button>
+        <button class="btn2" id="btnEdit" title="Trang tạo / sửa cấu hình">Tạo / sửa…</button>
+        <button class="btn2" id="btnUp" title="Chọn file .cfg trên máy, kiểm rồi lưu vào configs/capture/">Tải file…</button>
+      </div>
+      <input type="file" id="file" accept=".cfg,.txt" style="display:none">
+      <div id="warn"></div>
+    </div>
+    <div class="card">
+      <h2>Lần thu</h2>
+      <div class="row">
+        <div><label for="session">Session</label><input id="session"></div>
+        <div style="flex:.6"><label for="trial">Trial</label><input id="trial" value="01"></div>
+        <div style="flex:.7"><label for="nfr">Số khung</label><input id="nfr" type="number" min="0" step="1" value="0"></div>
+      </div>
+      <div class="hint" id="nfrHint">0 = thu đến khi bấm Stop</div>
+      <label for="scenario">Kịch bản</label><input id="scenario" placeholder="vd S3, cặp 0.5 m">
+      <label for="notes">Ghi chú</label><input id="notes">
+      <div class="row" style="margin-top:8px">
+        <button id="btnStart">Start</button><button id="btnStop">Stop</button>
+      </div>
+      <div id="msg"></div>
+    </div>
+    <div class="card">
+      <h2>Trạng thái</h2>
+      <div class="stats">
+        <div><span>Thời gian</span><b id="sEl">–</b></div>
+        <div><span>Khung radar</span><b id="sFr">–</b></div>
+        <div><span>Tốc độ</span><b id="sMb">–</b></div>
+        <div><span>Mất gói</span><b id="sLost">–</b></div>
+        <div><span>Camera</span><b id="sCam">–</b></div>
+        <div><span>Đĩa trống</span><b id="sDisk">–</b></div>
+      </div>
+      <div id="prog"><i></i></div>
+      <div id="last"></div>
+    </div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const today = new Date().toISOString().slice(0,10).replaceAll('-','');
+try { $('session').value = localStorage.getItem('session') || today;
+      $('nfr').value = localStorage.getItem('nfr') || 0; } catch (e) { $('session').value = today; }
+let period = 0.04, wasRec = false, curTrial = null;
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} :
+    {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  return r.json();
+}
+function say(t, bad) { $('msg').textContent = t; $('msg').className = bad ? 'bad' : ''; }
+function nextTrial(t) { const m = t.match(/^(.*?)(\d+)$/); return m ? m[1] + String(+m[2] + 1).padStart(m[2].length, '0') : t; }
+function nfrHint() {
+  const n = +$('nfr').value || 0;
+  $('nfrHint').textContent = n > 0 ? `= ${(n * period).toFixed(1)} s, tự dừng sau ${n} khung` : '0 = thu đến khi bấm Stop';
+}
+$('nfr').oninput = nfrHint;
+
+async function loadCfgs(sel) {
+  const list = await api('/api/cfgs'), cur = sel || $('cfg').value;
+  $('cfg').innerHTML = list.map(c => `<option>${c}</option>`).join('');
+  if (cur && list.includes(cur)) $('cfg').value = cur;
+}
+$('btnLoad').onclick = async () => {
+  $('btnLoad').disabled = true; say('Đang nạp…');
+  const r = await api('/api/load', {cfg: $('cfg').value});
+  say(r.ok ? `Đã nạp ${r.result.cfg} (chữ ký ${r.result.hash})` : r.error, !r.ok);
+  $('btnLoad').disabled = false; poll();
+};
+$('btnEdit').onclick = () => { location.href = '/cfg?base=' + encodeURIComponent($('cfg').value || ''); };
+$('btnUp').onclick = () => $('file').click();
+$('file').onchange = async () => {
+  const f = $('file').files[0]; if (!f) return;
+  const text = await f.text(); let name = f.name.replace(/[^A-Za-z0-9_.-]/g, '_');
+  for (;;) {
+    const r = await api('/api/cfg/save', {name, text, origin: 'tai len ' + f.name});
+    if (r.ok) { say(`Đã lưu ${r.result.name}; bấm Nạp để dùng`); await loadCfgs(r.result.name); break; }
+    if (/da co/.test(r.error)) { name = prompt(`${name} đã có. Lưu với tên khác:`, name.replace(/\.cfg$/, '_2.cfg')); if (!name) break; continue; }
+    say(r.error, true); break;
+  }
+  $('file').value = '';
+};
+$('btnStart').onclick = async () => {
+  try { localStorage.setItem('session', $('session').value); localStorage.setItem('nfr', $('nfr').value); } catch (e) {}
+  $('btnStart').disabled = true; say('Đang bắt đầu…');
+  curTrial = $('trial').value;
+  const r = await api('/api/start', {session:$('session').value, trial:curTrial, scenario:$('scenario').value,
+                                     notes:$('notes').value, n_frames: +$('nfr').value || 0});
+  say(r.ok ? `Đang thu → ${r.result.trial_dir}` : r.error, !r.ok); poll();
+};
+function saved(trial) { say(`Đã lưu trial ${trial}`); if ($('trial').value === trial) $('trial').value = nextTrial(trial); }
+$('btnStop').onclick = async () => {
+  $('btnStop').disabled = true; say('Đang dừng…');
+  const r = await api('/api/stop', {});
+  if (r.ok) saved(r.result.trial_id); else if (!/khong dang thu/.test(r.error)) say(r.error, true);
+  poll();
+};
+
+function fmtT(s) { s = Math.floor(s); return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`; }
+async function poll() {
+  let s; try { s = await api('/api/status'); } catch (e) { $('state').textContent = 'mất kết nối'; return; }
+  if (s.frame_period_s) { period = s.frame_period_s; nfrHint(); }
+  $('state').textContent = {idle:'chưa nạp cấu hình', ready:'sẵn sàng', recording:'ĐANG THU', stopping:'đang dừng…'}[s.state] || s.state;
+  $('state').className = 'pill ' + s.state;
+  const rec = s.state === 'recording';
+  if (wasRec && s.state === 'ready' && s.last && s.last.trial === curTrial) saved(curTrial);   // tu dung (so khung)
+  wasRec = rec || s.state === 'stopping';
+  $('btnStart').disabled = s.state !== 'ready';
+  $('btnStop').disabled = !rec;
+  $('btnLoad').disabled = $('btnUp').disabled = rec;
+  const diff = s.cfg_diff || [];
+  $('diffBadge').style.display = diff.length ? 'inline' : 'none';
+  $('warn').textContent = diff.length ? 'Khác cấu hình tham chiếu:\n' + diff.join('\n') : '';
+  const r = s.radar;
+  $('sEl').textContent = r ? fmtT(r.elapsed_s) : '–';
+  $('sFr').textContent = r ? r.frames + (s.n_frames_req ? ' / ' + s.n_frames_req : '') : '–';
+  $('sMb').textContent = r ? r.mb_per_s.toFixed(1) + ' MB/s' : '–';
+  $('sLost').textContent = r ? r.lost_pct.toFixed(3) + ' %' : '–';
+  $('sLost').className = r && r.lost_bytes > 0 ? 'bad' : '';
+  $('prog').style.display = r && s.n_frames_req ? 'block' : 'none';
+  if (r && s.n_frames_req) $('prog').firstElementChild.style.width = Math.min(100, 100 * r.frames / s.n_frames_req) + '%';
+  const c = s.camera;
+  $('sCam').textContent = c ? `${c.fps.toFixed(1)} fps${rec ? ' · ' + c.recorded : ''}` : 'không có';
+  $('sCam').className = c && c.error ? 'bad' : '';
+  $('sDisk').textContent = s.disk_free_gb !== undefined ? s.disk_free_gb.toFixed(0) + ' GB' : '–';
+  if (s.last && s.last.radar) {
+    const L = s.last.radar, K = L.clock || {};
+    $('last').textContent = `Lần trước (${s.last.trial}): ${L.n_frames} khung, mất ${L.lost_pct.toFixed(3)} %` +
+      (K.resid_std_ms !== undefined ? `, jitter ${K.resid_std_ms.toFixed(2)} ms` : '') +
+      (s.last.camera && s.last.camera.fps_mean ? `, camera ${s.last.camera.fps_mean.toFixed(1)} fps` : '') +
+      ((s.last.flags || []).length ? ` · cờ: ${s.last.flags.join(', ')}` : '');
+  }
+  const log = $('log'), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+  log.textContent = (s.log || []).join('\n');
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+const q = new URLSearchParams(location.search);
+loadCfgs(q.get('cfg')); poll(); setInterval(poll, 1000);
+</script>
+</body>
+</html>

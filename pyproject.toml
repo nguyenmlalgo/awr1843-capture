@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "awr1843-capture"
+version = "0.1.0"
+description = "Raw ADC capture for TI AWR1843BOOST + DCA1000EVM (+ webcam) on Linux, with a web UI, without mmWave Studio"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "opencv-python-headless>=4.8"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+mmwcap = "mmwcap.__main__:main"
+
+[tool.setuptools]
+packages = ["mmwcap"]
+
+[tool.setuptools.package-data]
+mmwcap = ["static/*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
