@@ -321,3 +321,94 @@ def test_web_cfg_preview_and_save(tmp_path, monkeypatch):
 def dataclasses_asdict(x):
     import dataclasses
     return dataclasses.asdict(x)
+
+
+# ---------------------------------------------------------------- do tre camera bang vay tay (syncwave)
+def _wave(seed=0, dur=40.0, f_lo=0.5, f_hi=2.0):
+    """Chuyen dong ngang ngau nhien bang hep, ham lien tuc theo t (tong sin)."""
+    rng = np.random.default_rng(seed)
+    f = rng.uniform(f_lo, f_hi, 30)
+    ph = rng.uniform(0, 2 * np.pi, 30)
+    amp = rng.uniform(0.5, 1.0, 30)
+    return lambda t: (amp[:, None] * np.sin(2 * np.pi * f[:, None] * np.asarray(t)[None] + ph[:, None])).sum(0)
+
+
+def test_syncwave_recovers_known_lag():
+    from mmwcap.syncwave import estimate_lag, segment_lags, verdict
+    rng = np.random.default_rng(1)
+    hand = _wave()
+    lag = 0.037
+    tr = 100.0 + np.arange(0, 40, 0.04)                                  # radar 25 fps
+    tc = 100.0 + np.cumsum(rng.normal(1 / 30, 0.003, 1200))             # camera 30 fps, rung moc
+    x = hand(tr) + rng.normal(0, 0.05, tr.size)
+    x[rng.choice(tr.size, 20, replace=False)] = np.nan                   # khung bi bo
+    u = 0.3 * hand(tc - lag) + rng.normal(0, 0.02, tc.size)
+    r = estimate_lag(tr, x, tc, u, sign=1)
+    assert abs(r['lag_s'] - lag) < 0.003 and r['peak'] > 0.9 and r['sign'] == 1
+    r = estimate_lag(tr, x, tc, -u, sign=-1)                             # anh lat guong -> dau am
+    assert abs(r['lag_s'] - lag) < 0.003 and r['sign'] == -1
+    r = estimate_lag(tr, x, tc, u, sign=None, deriv=True)                # |dx/dt|: khong can dau
+    assert abs(r['lag_s'] - lag) < 0.005
+    segs = segment_lags(tr, x, tc, u, sign=1)
+    v = verdict(estimate_lag(tr, x, tc, u, sign=1)['peak'], segs)
+    assert v['pass'] and abs(v['seg_lag_median_ms'] - 37) < 3
+
+
+def test_syncwave_periodic_fixed_sign_and_uncorrelated():
+    from mmwcap.syncwave import estimate_lag
+    tr = np.arange(0, 40, 0.04)
+    tc = np.arange(0, 40, 1 / 30)
+    f0, lag = 1.05, 0.2                                                  # vay deu: dinh am o lag - T/2 nam trong +-300 ms
+    x = np.sin(2 * np.pi * f0 * tr)
+    u = np.sin(2 * np.pi * f0 * (tc - lag))
+    assert abs(estimate_lag(tr, x, tc, u, sign=1)['lag_s'] - lag) < 0.003
+    other = _wave(seed=7)
+    r = estimate_lag(tr, _wave(seed=3)(tr), tc, other(tc), sign=1)
+    assert r['peak'] < 0.3
+
+
+def test_syncwave_radar_lateral_picks_near_range():
+    from mmwcap.syncwave import radar_lateral
+    dt = np.dtype([('frame', 'i4'), ('x', 'f4'), ('range', 'f4'), ('snr_db', 'f4')])
+    rows = []
+    for k in range(50):
+        xs = 0.2 * np.sin(k / 5)
+        rows += [(k, xs, 0.5, 20.0), (k, xs + 0.01, 0.52, 15.0), (k, 2.0, 3.0, 25.0)]    # tay gan + nguoi xa
+    p = np.array(rows, dt)
+    bad = np.zeros(50, bool)
+    bad[10] = True
+    t, x, win = radar_lateral(p, np.arange(50) * 0.04, bad)
+    assert win[0] < 0.5 < win[1] and np.isnan(x[10])
+    assert np.allclose(x[[0, 20]], 0.2 * np.sin(np.array([0, 20]) / 5), atol=0.011)
+
+
+def test_syncwave_adc_lateral_synthetic():
+    # mot muc tieu o cu ly biet truoc, dich ngang theo thoi gian + van toc xuyen tam -> x = r * ux
+    from mmwcap.radarcfg import parse_cfg
+    from mmwcap.syncwave import LUT_1843, adc_lateral
+    cfg = parse_cfg(SDK_CFG)
+    L, S, R, N = cfg.nloop, cfg.ntx, cfg.nrx, cfg.nadc
+    k0, v = 7, 0.5                                                       # bin cu ly 7 (~0.64 m), 0.5 m/s
+    r0 = k0 * cfg.range_step
+    tc = cfg.chirp_period_s
+    rng = np.random.default_rng(0)
+
+    class Rec:
+        n_frames = 12
+
+        def frame(self, i):
+            ux = 0.3 * np.sin(i / 2)
+            m = np.arange(L)[:, None] * S + np.arange(S)[None]             # chi so chirp [L, S]
+            ph_d = np.exp(4j * np.pi * v * m * tc / cfg.lambda_m)
+            ant = np.empty((S, R), complex)
+            for s, t in enumerate(cfg.tx_slots):
+                for r in range(R):
+                    row, col = LUT_1843[t * 4 + r]
+                    ant[s, r] = np.exp(1j * np.pi * (col * ux + row * 0.0))
+            rngt = np.exp(2j * np.pi * k0 * np.arange(N) / N)
+            x = 100 * ph_d[:, :, None, None] * ant[None, :, :, None] * rngt[None, None, None, :]
+            return (x + rng.normal(0, 1, x.shape) + 1j * rng.normal(0, 1, x.shape)).astype(np.complex64)
+
+    t, x, win = adc_lateral(Rec(), cfg, np.arange(12) * 0.04, r_search_max=1.5, probe_step=1)
+    assert win[0] < r0 < win[1]
+    assert np.allclose(x, r0 * 0.3 * np.sin(np.arange(12) / 2), atol=0.02)

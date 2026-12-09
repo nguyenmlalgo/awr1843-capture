@@ -27,7 +27,7 @@ Kết quả các lần thu thử (cấu hình mặc định, 25 khung/s, 19.7 MB
 
 - AWR1843BOOST + DCA1000EVM, nối với nhau bằng cáp 60 chân, cấp nguồn 5 V cho cả hai board theo *DCA1000EVM Quick Start Guide* của TI.
 - Cáp micro-USB từ **AWR1843BOOST** (cổng XDS110) vào máy: dùng cho UART CLI.
-- Cáp Ethernet từ DCA1000 vào **một card mạng riêng** của máy (không qua switch có DHCP).
+- Cáp Ethernet từ DCA1000 vào **một card mạng riêng** của máy (không qua switch có DHCP). **Dùng cổng Ethernet trên bo mạch (PCIe), không dùng bộ chuyển USB–Ethernet / dock:** trên máy thử, bộ chuyển USB (`cdc_ncm`) làm mất 86 gói trong 40 s, còn cổng PCIe mất 0 gói ở cả 11 lần thu.
   Cổng USB của DCA1000 không bắt buộc.
 - Webcam USB (tuỳ chọn).
 
@@ -167,7 +167,36 @@ Cờ trong `meta.json`:
 
 **Thứ tự I/Q.** Demo SDK 3.06 bắt buộc `adcbufCfg … sampleSwap = 1`, vì khối rangeproc HWA chỉ nhận `COMPLEX16_IMRE`. Đặt 0 thì firmware treo ở `sensorStart`. Hệ quả là luồng LVDS ra `[Q0 Q1 I0 I1]`, đảo so với file mmWave Studio. Bộ ghi đảo lại trước khi ghi file (`iq_swapped_by_recorder: true` trong `meta.json`).
 
-**Đồng bộ radar ↔ camera.** Hai luồng có chung đồng hồ hệ thống, nhưng **độ trễ cố định của webcam chưa đo được** (vỗ tay và con lắc cho kết quả không nhất quán, trong khoảng ±40 ms). Nếu cần đồng bộ chặt hơn một khung ảnh, phải tự hiệu chỉnh, ví dụ bằng một sự kiện chuyển động nhìn thấy rõ trên cả hai.
+**Đồng bộ radar ↔ camera.** Hai luồng có chung đồng hồ hệ thống (`CLOCK_REALTIME`): radar lấy thời điểm đến của gói UDP cuối mỗi khung (khớp t_k = t0 + k·T_f bằng `mmwcap clock`), camera lấy thời điểm ngay sau `grab()`. Độ trễ còn lại giữa hai mốc đo bằng `mmwcap syncwave` (mục 5a).
+
+### 5a. Kiểm độ trễ camera ↔ radar (`mmwcap syncwave`)
+
+1. Camera đặt cạnh radar, nhìn cùng hướng, ảnh không lật gương. Tránh vật chuyển động khác trong khung hình (quạt, người qua lại).
+2. Thu 1000 khung (40 s). Trong lúc thu, cầm một **tấm phẳng** (tấm mạch, bìa cứng) cách radar khoảng 0.3–0.8 m và **quét ngang trái ↔ phải thành từng lượt dứt khoát**, dừng một chút ở mỗi bên. Tay phải lọt vào khung hình camera ở các lượt quét.
+3. Chạy:
+   ```bash
+   .venv/bin/mmwcap syncwave --trial ~/mmwave_data/raw/<session>/trial_<id>
+   ```
+   Lệnh này lấy vị trí ngang x(t) của vật **thẳng từ ADC** (range FFT → khử tĩnh → Doppler FFT có bù TDM → góc trên mảng ngang 8 phần tử). Phía camera, nó lấy hoành độ u(t) của tâm vùng màu da (tay). Sau đó tính tương quan chéo trên lưới 1 ms trong ±300 ms, cho toàn bài và cho từng đoạn 8 s. Kết quả ghi vào `./sync_wave/<session>_<trial>/sync_wave.json` (và `.png` nếu có `matplotlib`). Lệnh không ghi gì vào thư mục dữ liệu thô.
+4. **Tiêu chí đạt**, đặt trước khi đo:
+   - đỉnh tương quan toàn bài ≥ 0.6;
+   - ≥ 70% số đoạn 8 s có đỉnh ≥ 0.5;
+   - độ lệch chuẩn độ trễ giữa các đoạn ≤ 15 ms.
+
+   Không đạt thì kết quả là "chưa xác định", lệnh trả mã thoát 2.
+5. Quy ước: `lag_ms > 0` nghĩa là mốc camera **muộn** hơn mốc radar cho cùng một chuyển động. Ảnh camera có mốc s ứng với khung radar có mốc s − lag.
+
+Kết quả trên máy thử (CachyOS, C615 1280×720 @ 30 fps, cùng một buổi, cách nhau 5 phút):
+
+| lần thu | cách làm | lag | đỉnh | đạt |
+|---|---|---|---|---|
+| 1 | vẫy tay liên tục, quạt trần quay trong khung hình | −15.1 ms | 0.45 | không |
+| 2 | quét tấm mạch | −0.6 ms | 0.72 | có |
+| 3 | quét tấm mạch | +0.6 ms | 0.94 | có |
+
+Kết luận: với thiết lập này, **mốc camera và mốc khung radar ghép trực tiếp được**, lệch cỡ ±5 ms. Mức đó nhỏ hơn nhiều so với một khung radar (40 ms) hay một ảnh (33 ms). Một chuỗi point cloud đầy đủ (CFAR) viết riêng cho kết luận tương tự: −2.7 / +4.0 ms.
+
+**Chưa kiểm:** độ trễ giữa các buổi khác nhau và khi ánh sáng khác. Webcam tự phơi sáng có thể dịch thời điểm chụp tới nửa thời gian phơi sáng. Nên khoá phơi sáng (`v4l2-ctl -c auto_exposure=1 -c exposure_time_absolute=...`) và đo lại `syncwave` đầu mỗi buổi thu.
 
 ## 6. Lỗi thường gặp
 
@@ -182,6 +211,7 @@ Cờ trong `meta.json`:
 | log `DCA1000 tra loi lenh 0xa` (bản cũ) | DCA1000 gửi bản tin trạng thái không đồng bộ 0x0A khi hết dữ liệu LVDS; nay được bỏ qua và chỉ ghi vào log |
 | treo sau khi Start lần hai | `sensorStart 0` (chạy lại không nạp lại cấu hình) làm firmware treo. `mmwcap` luôn nạp lại đủ cấu hình trước mỗi lần thu. Nếu đã treo: rút nguồn radar, cắm lại |
 | cảnh báo bộ đệm nhận < 8 MB, mất gói | `net.core.rmem_max` chưa đặt (mục 2, bước 3) |
+| mất gói theo cụm dù `rmem_max` đã đủ | DCA1000 đang cắm qua bộ chuyển USB–Ethernet / dock. Cắm vào cổng Ethernet trên bo mạch rồi `sudo nmcli con mod dca1000 connection.interface-name <cổng>` (hoặc chạy lại `scripts/setup_arch.sh <cổng>`) |
 
 ## 7. Cấu trúc mã
 
@@ -199,6 +229,7 @@ mmwcap/
   radarcfg.py     đọc .cfg → tham số dẫn xuất (ΔR, Δv, số byte mỗi khung…)
   dcafile.py      đọc file raw (memmap) → complex64
   sync.py         đồng hồ khung radar
+  syncwave.py     độ trễ camera ↔ radar từ lần thu quét ngang (vị trí ngang từ ADC, tâm vùng da trên camera)
   fake.py         radar + DCA1000 giả lập cho test / chạy thử
 configs/          các file .cfg
 tests/            test không cần phần cứng (pytest)
@@ -241,6 +272,7 @@ sudo nmcli con up dca1000
 - The DCA1000 does not answer ping.
 - The firewall must allow UDP from 192.168.33.180.
 - The `ttyACMn` number changes after a power cycle, so the port is found via `/dev/serial/by-id`.
-- The camera's fixed latency relative to the radar is **not** calibrated.
+- Use the motherboard (PCIe) Ethernet port. A USB-Ethernet adapter (`cdc_ncm`) lost packets in bursts.
+- Camera-vs-radar lag check: `mmwcap syncwave --trial <dir>` after a 40 s lateral sweep with a flat board. On our setup, two passing runs gave −0.6 / +0.6 ms, so the timestamps can be paired directly (±5 ms). This is not yet verified across sessions or lighting conditions; lock the webcam exposure.
 
 License: MIT.

@@ -5,6 +5,7 @@
   python -m mmwcap check-cfg configs/x.cfg               chu ky chirp, so voi cau hinh tham chieu
   python -m mmwcap inspect <trial_dir>                    kiem nhanh mot lan thu
   python -m mmwcap clock --trial <trial_dir>              khop dong ho khung radar
+  python -m mmwcap syncwave --trial <trial_dir>           do tre camera so voi radar (quet ngang)
 """
 from __future__ import annotations
 
@@ -95,6 +96,77 @@ def cmd_inspect(a):
     return 0 if ok else 1
 
 
+def cmd_syncwave(a):
+    """Tre camera so voi radar tu lan thu quet ngang (mmwcap/syncwave.py)."""
+    import numpy as np
+    from . import cfgcheck, sync, syncwave as sw
+    from .dcafile import Recording
+    from .radarcfg import parse_cfg
+    from .session import git_commit
+    tr = a.trial
+    cfg_path = os.path.join(tr, 'radar.cfg')
+    fz = np.load(os.path.join(tr, 'radar_frames.npz'))
+    clock = sync.fit_frame_clock(fz['frame_t_ns'], fz['frame_lost_bytes'], cfgcheck.frame_period_s(cfg_path))
+    n = int(clock['n_frames'])
+    t_frames = sync.frame_times(clock, n)         # moc theo dong ho da khop (khung cuoi den muon khong anh huong)
+    bad = np.asarray(fz['frame_lost_bytes']) > 0
+    rwin = tuple(a.r_window) if a.r_window else None
+    cfg = parse_cfg(cfg_path)
+    if a.pc:
+        t_r, x, rwin = sw.radar_lateral(np.load(a.pc)['points'], t_frames, bad, r_window=rwin,
+                                        r_search_max=a.r_search_max)
+        source = 'pointcloud'
+    else:
+        rec = Recording(os.path.join(tr, 'radar_raw_0.bin'), cfg)
+        t_r, x, rwin = sw.adc_lateral(rec, cfg, t_frames, bad, r_window=rwin, r_search_max=a.r_search_max)
+        source = 'adc'
+    t_c, u = sw.camera_lateral(os.path.join(tr, 'cam1.mp4'), os.path.join(tr, 'cam1_timestamps.csv'))
+    kw = dict(max_lag_s=a.max_lag)
+    full = sw.estimate_lag(t_r, x, t_c, u, sign=a.sign, **kw)
+    segs = sw.segment_lags(t_r, x, t_c, u, sign=a.sign, **kw)
+    ver = sw.verdict(full['peak'], segs)
+    other = sw.estimate_lag(t_r, x, t_c, u, sign=-a.sign, **kw)            # doi chung: dau nguoc
+    t_chirp = cfg.nloop * cfg.ntx * cfg.chirp_period_s
+    res = dict(trial=os.path.abspath(tr), radar_source=source, software_commit=git_commit(), sign=a.sign,
+               max_lag_s=a.max_lag, r_window_m=rwin, clock=clock, n_radar_frames=n,
+               n_radar_valid=int(np.isfinite(x).sum()), n_bad_frames=int(bad.sum()),
+               n_cam_frames=int(t_c.size), n_cam_valid=int(np.isfinite(u).sum()),
+               lag_ms=full['lag_s'] * 1e3, peak=full['peak'], t_chirp_ms=t_chirp * 1e3,
+               camera_latency_lower_bound_ms=(full['lag_s'] + t_chirp / 2) * 1e3,
+               opposite_sign=dict(lag_ms=other['lag_s'] * 1e3, peak=other['peak']), segments=segs, verdict=ver)
+    tr_abs = os.path.abspath(tr).rstrip('/')
+    out = a.out or os.path.join('sync_wave', os.path.basename(os.path.dirname(tr_abs)) + '_' + os.path.basename(tr_abs))  # khong ghi vao raw/
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, 'sync_wave.json'), 'w') as f:
+        json.dump(res, f, indent=2)
+    try:
+        import matplotlib
+        matplotlib.use('Agg')
+        import matplotlib.pyplot as plt
+        fig, ax = plt.subplots(3, 1, figsize=(11, 9))
+        t0 = max(np.nanmin(t_r), np.nanmin(t_c))
+        ax[0].plot(t_r - t0, (x - np.nanmean(x)) / np.nanstd(x), '.-', ms=2, lw=0.7, label='radar x')
+        ax[0].plot(t_c - t0 - full['lag_s'], a.sign * (u - np.nanmean(u)) / np.nanstd(u), '.-', ms=2, lw=0.7,
+                   label=f'camera u, dich {full["lag_s"] * 1e3:+.1f} ms')
+        ax[0].set_xlim(10, 20)
+        ax[0].legend(loc='upper right')
+        ax[1].plot(full['lags_s'] * 1e3, full['corr'])
+        ax[1].axvline(full['lag_s'] * 1e3, color='k', lw=0.8)
+        ax[1].set_xlabel('lag (ms), > 0: camera muon hon radar')
+        ax[2].scatter([s['t0'] for s in segs], [s['lag_s'] * 1e3 for s in segs], c=[s['peak'] for s in segs],
+                      vmin=0, vmax=1)
+        ax[2].set_xlabel('dau doan 8 s (s)')
+        ax[2].set_ylabel('lag (ms)')
+        fig.tight_layout()
+        fig.savefig(os.path.join(out, 'sync_wave.png'), dpi=110)
+    except ImportError:
+        print('(khong co matplotlib: bo qua hinh; cai bang pip install matplotlib)')
+    print(json.dumps({k: res[k] for k in ('radar_source', 'lag_ms', 'peak', 'opposite_sign', 'r_window_m',
+                                          'n_radar_valid', 'n_cam_valid', 'verdict')}, indent=2))
+    print('->', os.path.join(out, 'sync_wave.json'))
+    return 0 if ver['pass'] else 2
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog='python -m mmwcap', description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -125,6 +197,17 @@ def main(argv=None):
     q = sub.add_parser('inspect', help='kiem nhanh mot lan thu (thu muc trial_<id>)')
     q.add_argument('trial')
     q.set_defaults(fn=cmd_inspect)
+    q = sub.add_parser('syncwave', help='do tre camera so voi radar tu lan thu quet ngang (README muc dong bo)')
+    q.add_argument('--trial', required=True, help='thu muc trial_<id>')
+    q.add_argument('--out', default=None, help='thu muc ket qua (mac dinh ./sync_wave/<session>_<trial>; khong ghi vao thu muc du lieu tho)')
+    q.add_argument('--pc', default=None, help='tuy chon: point cloud .npz (frame, x, range, snr_db) thay cho ADC')
+    q.add_argument('--sign', type=int, default=1, choices=(1, -1),
+                   help='dau giua x radar va u camera (+1: camera khong lat guong, cung huong nhin)')
+    q.add_argument('--max-lag', type=float, default=0.3)
+    q.add_argument('--r-window', type=float, nargs=2, default=None, help='cua so cu ly cua vat (m); mac dinh tu tim')
+    q.add_argument('--r-search-max', type=float, default=1.5)
+    q.set_defaults(fn=cmd_syncwave)
+
     q = sub.add_parser('clock', help='khop dong ho khung radar t_k = t0 + k T_f cho mot lan thu')
     q.add_argument('--trial', required=True)
     q.add_argument('--out', default=None, help='file .json ket qua')
