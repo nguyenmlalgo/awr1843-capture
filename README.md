@@ -106,7 +106,53 @@ Tuỳ chọn hay dùng của `serve`:
 | `--host-ip` / `--fpga-ip` | 192.168.33.30 / .180 | IP máy / DCA1000 |
 | `--cfg-dir` | `configs/` | thư mục chứa các `.cfg` |
 | `--ref` | `configs/awr1843_3tx_128x128_25fps.cfg` | cấu hình tham chiếu để so chirp |
-| `--port` | 8000 | cổng web (chỉ nghe trên 127.0.0.1) |
+| `--port` | 8000 | cổng web (chỉ nghe trên 127.0.0.1; từ máy khác dùng đường hầm SSH, xem bên dưới) |
+
+### Điều khiển từ máy khác (qua SSH)
+
+Radar, DCA1000 và camera cắm vào **máy thu**. Có thể ngồi ở một máy khác, SSH vào máy thu và mở giao diện bằng trình duyệt của máy mình.
+
+Giao diện **chỉ nghe ở `127.0.0.1` của máy thu** và không có đăng nhập, nên không mở thẳng ra mạng được. Gõ `http://127.0.0.1:8000` trên máy khác là trỏ vào chính máy khác đó. Cách làm là mở một **đường hầm SSH**: cổng 8000 của máy khác được nối, qua SSH và có mã hoá, tới cổng 8000 của máy thu.
+
+**Trên máy thu (một lần):** bật SSH server.
+```bash
+sudo pacman -S --needed openssh tmux
+sudo systemctl enable --now sshd
+```
+
+**Trên máy khác, mỗi lần:**
+
+1. Mở SSH kèm đường hầm. `<máy-thu>` là tên trong `~/.ssh/config`, hoặc `user@IP` (IP LAN, ZeroTier, Tailscale…):
+   ```bash
+   ssh -q -L 8000:127.0.0.1:8000 <máy-thu>
+   ```
+2. Trong cửa sổ SSH đó, chạy giao diện **trong `tmux`**, để rớt kết nối thì việc thu không dừng:
+   ```bash
+   tmux new -s thu                      # lần sau vào lại: tmux a -t thu
+   cd ~/awr1843-capture        # thư mục đã clone ở mục 2
+   sudo nmcli con up dca1000
+   .venv/bin/mmwcap serve --out ~/mmwave_data
+   ```
+   Rời tmux mà giao diện vẫn chạy: `Ctrl+B` rồi `D`.
+3. Mở trình duyệt của máy khác tại **http://127.0.0.1:8000**.
+
+Ghi chú:
+
+- `-q` tắt các dòng `channel N: open failed: connect failed: Connection refused`. Các dòng này xuất hiện khi trình duyệt thử kết nối lúc giao diện trên máy thu chưa chạy (hoặc đã tắt). Chạy `mmwcap serve` lên là hết.
+- Cổng 8000 trên máy khác đã bận thì đổi số bên trái, ví dụ `-L 8800:127.0.0.1:8000` rồi mở `http://127.0.0.1:8800`.
+- Chỉ cần đường hầm, không cần shell: `ssh -fNq -L 8000:127.0.0.1:8000 <máy-thu>` chạy nền; tắt bằng `pkill -f "8000:127.0.0.1:8000"`.
+- Muốn gọn, thêm một mục riêng vào `~/.ssh/config` của máy khác rồi chỉ cần gõ `ssh may-thu-ui`. Nên đặt tên riêng thay vì gắn `LocalForward` vào mục SSH thường dùng: khi mở cửa sổ thứ hai, SSH sẽ báo cổng 8000 đã bận.
+  ```
+  Host may-thu-ui
+      HostName <IP hoặc tên máy thu>
+      User <tên đăng nhập>
+      LocalForward 8000 127.0.0.1:8000
+      LogLevel ERROR
+  ```
+- **Chỉ chạy một `mmwcap serve` trên máy thu.** Bản thứ hai sẽ tranh cổng UDP 4096 với DCA1000. Nếu giao diện đang chạy sẵn trong tmux, chỉ cần mở đường hầm là dùng được.
+- Đường hầm chỉ sống khi phiên SSH còn mở. Còn việc thu chạy trên máy thu, không phụ thuộc vào đường hầm.
+- Khung xem trước camera truyền qua SSH: mạng chậm thì hình giật, nhưng video vẫn được ghi đầy đủ trên máy thu.
+- Không sửa mã để giao diện nghe trên `0.0.0.0`, và không mở cổng 8000 trên tường lửa: ai vào được mạng cũng sẽ bấm được Start / Stop.
 
 **Chạy thử không cần phần cứng:** `.venv/bin/mmwcap serve --fake --camera none --out /tmp/thu`. Radar và DCA1000 đều là giả lập; dữ liệu ghi ra **không phải dữ liệu đo**.
 
@@ -262,6 +308,12 @@ sudo nmcli con up dca1000
 .venv/bin/mmwcap serve --out ~/mmwave_data   # open http://127.0.0.1:8000 → Load cfg → Start / Stop
 .venv/bin/mmwcap serve --fake --camera none --out /tmp/x   # no hardware (simulated data)
 ```
+
+**Remote control:** the web UI listens on the capture machine's 127.0.0.1 only and has no login. To use it from another computer, open an SSH tunnel and run `serve` inside `tmux` on the capture machine:
+```bash
+ssh -q -L 8000:127.0.0.1:8000 <capture-host>   # then open http://127.0.0.1:8000 locally
+```
+Run only one `serve` per capture machine, because a second one competes for UDP port 4096.
 
 **Flashing:** UniFlash, jumpers SOP0+SOP2 to flash and SOP0 only to run. TI binaries are not included.
 
